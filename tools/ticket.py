@@ -36,9 +36,9 @@ def ticket(card_path, number, name, position, meaning, advice):
     for line in wrap(d, meaning, body, W - 16):
         d.text((8, y), line, font=body, fill=0); y += 29
     y += 8; d.line((40, y, W - 40, y), fill=0, width=2); y += 12
-    small = f('DejaVuSans-Bold.ttf', 20)
+    small = f('DejaVuSans-Bold.ttf', 24)
     for line in wrap(d, 'Совет дня: ' + advice, small, W - 16):
-        d.text((8, y), line, font=small, fill=0); y += 27
+        d.text((8, y), line, font=small, fill=0); y += 31
     img = img.crop((0, 0, W, y + 6))
     return img.point(lambda v: 0 if v < 170 else 255).convert('1')  # AA text -> threshold (slightly fatter strokes)
 
