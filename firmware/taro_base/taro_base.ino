@@ -11,6 +11,8 @@
 #include <WebServer.h>
 #include <Update.h>
 #include "ota_key.h"
+#include "display.h"
+#include "splash_text.h"
 
 #define PRINTER_TX 38
 #define PRINTER_BAUD 9600
@@ -20,6 +22,19 @@
 #define FW_VERSION BUILD_ID
 
 WebServer http(80);
+LGFX lcd;
+const uint16_t BG=0x0841, AMBER=0xFD20, DIM=0x8410, GREEN=0x07E0;
+void status(const String& s, uint16_t col=DIM){             // bottom status line
+  lcd.fillRect(0,440,800,40,BG); lcd.setFont(&fonts::FreeMono12pt7b); lcd.setTextColor(col,BG);
+  lcd.setTextDatum(middle_center); lcd.drawString(s,400,458);
+}
+void splash(){
+  lcd.fillScreen(BG);
+  for(int i=0;i<3;i++) lcd.drawRect(14+i*6,14+i*6,800-28-i*12,480-28-i*12, i==1?AMBER:DIM);
+  lcd.drawBitmap((800-TITLE_W)/2,120,TITLE,TITLE_W,TITLE_H,AMBER);
+  lcd.drawBitmap((800-SUB_W)/2,120+TITLE_H+30,SUB,SUB_W,SUB_H,0xFFFF);
+  lcd.drawBitmap((800-WAIT_W)/2,330,WAIT,WAIT_W,WAIT_H,DIM);
+}
 String logbuf;
 void logln(const String& s){ Serial.println(s); logbuf += String(millis()/1000) + "s " + s + "\n"; if(logbuf.length()>4000) logbuf.remove(0, logbuf.length()-4000); }
 bool authed(){ if(http.header("X-Key")==OTA_KEY || http.arg("key")==OTA_KEY) return true; http.send(403,"text/plain","bad key\n"); return false; }
@@ -28,7 +43,7 @@ void handleUpdateBody(){
   HTTPRaw& raw = http.raw();
   if(raw.status==RAW_START){
     if(http.header("X-Key")!=OTA_KEY){ logln("OTA: bad key"); return; }
-    logln("OTA: start"); if(!Update.begin(UPDATE_SIZE_UNKNOWN)) logln("OTA: begin failed");
+    logln("OTA: start"); status("OTA update...", AMBER); if(!Update.begin(UPDATE_SIZE_UNKNOWN)) logln("OTA: begin failed");
   } else if(raw.status==RAW_WRITE){
     if(Update.isRunning() && Update.write(raw.buf, raw.currentSize)!=raw.currentSize) logln("OTA: write failed");
   } else if(raw.status==RAW_END){
@@ -41,9 +56,11 @@ void setup(){
   Serial1.begin(PRINTER_BAUD, SERIAL_8N1, -1, PRINTER_TX);
   delay(300); Serial1.write('\n');                      // absorb the TX start-up glitch
   logln("Taro-PC base " FW_VERSION);
+  lcd.init(); lcd.setBrightness(200); splash(); status("WiFi...");
 
   WiFi.setHostname("taro-pc");
   WiFiManager wm; wm.setConnectTimeout(15); wm.setConfigPortalTimeout(600);
+  wm.setAPCallback([](WiFiManager*){ status("WiFi setup: join Taro-PC-setup", AMBER); });
   if(!wm.autoConnect("Taro-PC-setup")){ logln("WiFi: portal timeout, reboot"); ESP.restart(); }
   logln("WiFi: " + WiFi.SSID() + " ip " + WiFi.localIP().toString());
   MDNS.begin("taro-pc"); MDNS.addService("http","tcp",80);
@@ -63,5 +80,6 @@ void setup(){
   http.on("/reboot", [](){ if(!authed()) return; http.send(200,"text/plain","rebooting\n"); delay(200); ESP.restart(); });
   http.begin();
   logln("HTTP ready: http://taro-pc.local/");
+  status(String("taro-pc.local  ") + WiFi.localIP().toString() + "  " FW_VERSION, GREEN);
 }
 void loop(){ http.handleClient(); }
