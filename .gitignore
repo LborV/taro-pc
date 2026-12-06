@@ -4,3 +4,4 @@ __pycache__/
 vendor/crowpanel5_bare.step
 firmware/*/ota_key.h
 firmware/*/build/
+sd/
