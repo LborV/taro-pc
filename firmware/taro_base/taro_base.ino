@@ -13,6 +13,8 @@
 #include "ota_key.h"
 #include <Preferences.h>
 #include <Wire.h>
+#include <SPI.h>
+#include <SD.h>
 #include "display.h"
 #include "splash_text.h"
 
@@ -60,7 +62,7 @@ void keysLoop(){
   if(s!=keyState){ keyState=s; keyChanged=millis(); }
   if(millis()-keyChanged>25 && keyStable!=keyState){      // debounced change
     uint8_t diff=keyStable^keyState; keyStable=keyState;
-    for(int i=0;i<3;i++) if(diff&(1<<i)){ bool d=keyStable&(1<<i); if(d){ pressCount[i]++; logln("key " + String(i) + " down"); } drawKey(i,d); }
+    for(int i=0;i<3;i++) if(diff&(1<<i)){ bool d=keyStable&(1<<i); if(d){ pressCount[i]++; logln("key " + String(i) + " down"); onKey(i); } drawKey(i,d); }
   }
 }
 void splash(){
@@ -109,6 +111,50 @@ void printTask(void*){
   printing=false; vTaskDelete(nullptr);
 }
 
+// ---- microSD (SPI: SCK 12, MISO 13, MOSI 11, CS 10). Print jobs = framed files /jobs/*.job
+bool sdOk=false; File upFile; String upPath;
+void sdSetup(){
+  SPI.begin(12,13,11,10);
+  sdOk = SD.begin(10, SPI, 20000000);
+  if(sdOk){ SD.mkdir("/jobs"); logln("SD ok, " + String((uint32_t)(SD.cardSize()/1048576)) + " MB"); } else logln("SD: not found");
+}
+void sdUpBody(){                       // PUT /sd?path=/jobs/x.job  body = file
+  HTTPRaw& raw=http.raw();
+  if(raw.status==RAW_START){ if(http.header("X-Key")!=OTA_KEY || !sdOk) return; upPath=http.header("X-Path"); SD.remove(upPath); upFile=SD.open(upPath, FILE_WRITE); }
+  else if(raw.status==RAW_WRITE){ if(upFile) upFile.write(raw.buf, raw.currentSize); }
+  else if(raw.status==RAW_END || raw.status==RAW_ABORTED){ if(upFile){ upFile.close(); logln("SD: wrote " + upPath + " " + String(raw.totalSize) + " B"); } }
+}
+String jobPath; 
+void jobTask(void*){              // stream a framed job file: [u32 len][u16 pause][bytes]...
+  uint32_t t0=millis(); File f=SD.open(jobPath); int n=0;
+  static uint8_t* buf=nullptr; if(!buf) buf=(uint8_t*)ps_malloc(64*1024);
+  while(f && f.available()>=6){
+    uint8_t h[6]; f.read(h,6); uint32_t len=h[0]|(h[1]<<8)|(h[2]<<16)|((uint32_t)h[3]<<24); uint16_t pm=h[4]|(h[5]<<8);
+    while(len){ size_t k=min((uint32_t)(64*1024),len); f.read(buf,k); Serial1.write(buf,k); len-=k; }
+    Serial1.flush(); if(pm) delay(pm); n++;
+  }
+  if(f) f.close();
+  logln("job " + jobPath + ": " + String(n) + " chunks in " + String(millis()-t0) + " ms");
+  status(String("taro-pc.local  ") + WiFi.localIP().toString() + "  " FW_VERSION, GREEN);
+  printing=false; vTaskDelete(nullptr);
+}
+bool startJob(const String& path){
+  if(printing || !sdOk || !SD.exists(path)) { logln("job refused: " + path); return false; }
+  printing=true; jobPath=path; status("printing " + path, AMBER);
+  xTaskCreatePinnedToCore(jobTask,"job",6144,nullptr,1,nullptr,0); return true;
+}
+std::vector<String> listJobs(const char* prefix){
+  std::vector<String> v; File d=SD.open("/jobs"); if(!d) return v;
+  for(File f=d.openNextFile(); f; f=d.openNextFile()){ String n=f.name(); if(n.startsWith(prefix) && n.endsWith(".job")) v.push_back(String("/jobs/")+n); f.close(); }
+  return v;
+}
+void onKey(int i){                // 0 = one card (random c_*.job), 1 = three cards (t_*), 2 = yes/no (y_*)
+  const char* pre[3]={"c_","t_","y_"};
+  auto v=listJobs(pre[i]); if(v.empty()) v=listJobs("c_");
+  if(v.empty()){ status("no jobs on SD", 0xF800); return; }
+  startJob(v[esp_random()%v.size()]);
+}
+
 void handleUpdateBody(){
   HTTPRaw& raw = http.raw();
   if(raw.status==RAW_START){
@@ -127,7 +173,7 @@ void setup(){
   Serial1.begin(printerBaud, SERIAL_8N1, -1, PRINTER_TX);
   delay(300); Serial1.write(27); Serial1.write('@');      // ESC @ clears junk from the TX start-up glitch (a newline would print it)
   logln("Taro-PC base " FW_VERSION); logln("printer baud " + String(printerBaud));
-  lcd.init(); lcd.setBrightness(200); splash(); keysSetup(); status("WiFi...");
+  lcd.init(); lcd.setBrightness(200); splash(); keysSetup(); sdSetup(); status("WiFi...");
 
   WiFi.setHostname("taro-pc");
   WiFiManager wm; wm.setConnectTimeout(15); wm.setConfigPortalTimeout(600);
@@ -136,7 +182,7 @@ void setup(){
   logln("WiFi: " + WiFi.SSID() + " ip " + WiFi.localIP().toString());
   MDNS.begin("taro-pc"); MDNS.addService("http","tcp",80);
 
-  const char* hdrs[]={"X-Key","X-Pause-After","X-Pause-Ms","X-Row-Bytes","X-Row-Ms","X-Framed"}; http.collectHeaders(hdrs,6);   // query args are not parsed for raw POST bodies
+  const char* hdrs[]={"X-Key","X-Pause-After","X-Pause-Ms","X-Row-Bytes","X-Row-Ms","X-Framed","X-Path"}; http.collectHeaders(hdrs,7);   // query args are not parsed for raw POST bodies
   http.on("/", [](){ http.send(200,"text/plain", String("Taro-PC base " FW_VERSION "\nip ") + WiFi.localIP().toString() +
       "\nrssi " + WiFi.RSSI() + "\nuptime " + millis()/1000 + "s\nheap " + ESP.getFreeHeap() + "\n"); });
   http.on("/log", [](){ http.send(200,"text/plain", logbuf); });
@@ -161,6 +207,9 @@ void setup(){
       if(b){ printerBaud=b; prefs.putUInt("baud",b); Serial1.updateBaudRate(b); logln("printer baud -> "+String(b)); }
       http.send(200,"text/plain", String(printerBaud)+"\n"); });
   http.on("/keys", [](){ http.send(200,"text/plain", String("pcf ")+(pcfOk?"ok":"missing")+" state "+keyStable+" counts "+pressCount[0]+","+pressCount[1]+","+pressCount[2]+"\n"); });
+  http.on("/sd", HTTP_PUT, [](){ if(!authed()) return; http.send(sdOk?200:500,"text/plain", sdOk?"ok\n":"no sd\n"); }, sdUpBody);
+  http.on("/sd", HTTP_GET, [](){ String o; File d=SD.open("/jobs"); if(d) for(File f=d.openNextFile(); f; f=d.openNextFile()){ o+=String(f.name())+" "+f.size()+"\n"; f.close(); } http.send(200,"text/plain", sdOk? o : String("no sd\n")); });
+  http.on("/job", [](){ if(!authed()) return; bool ok=startJob(http.arg("p")); http.send(ok?200:409,"text/plain", ok?"started\n":"refused\n"); });
   http.on("/busy", [](){ http.send(200,"text/plain", printing?"1\n":"0\n"); });
   http.onNotFound([](){ http.send(404,"text/plain","not found\n"); });
   http.on("/print", [](){ if(!authed()) return; String t=http.arg("t"); Serial1.print(t+"\n\n\n"); Serial1.flush(); logln("print: "+t); http.send(200,"text/plain","printed\n"); });
