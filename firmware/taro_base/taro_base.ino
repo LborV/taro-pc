@@ -39,6 +39,30 @@ String logbuf;
 void logln(const String& s){ Serial.println(s); logbuf += String(millis()/1000) + "s " + s + "\n"; if(logbuf.length()>4000) logbuf.remove(0, logbuf.length()-4000); }
 bool authed(){ if(http.header("X-Key")==OTA_KEY || http.arg("key")==OTA_KEY) return true; http.send(403,"text/plain","bad key\n"); return false; }
 
+// ---- raw printer passthrough: POST /raw?key=..&pause_after=N&pause_ms=M  body = ESC/POS bytes
+uint8_t* rawBuf=nullptr; size_t rawLen=0, rawCap=0; volatile bool printing=false;
+size_t pauseAfter=0; uint32_t pauseMs=0;
+void rawBody(){
+  HTTPRaw& raw=http.raw();
+  if(raw.status==RAW_START){
+    if(printing){ rawLen=0; return; }
+    if(!rawBuf){ rawCap=256*1024; rawBuf=(uint8_t*)ps_malloc(rawCap); }
+    rawLen=0;
+  } else if(raw.status==RAW_WRITE && rawBuf && !printing){
+    size_t n=min(raw.currentSize, rawCap-rawLen); memcpy(rawBuf+rawLen, raw.buf, n); rawLen+=n;
+  }
+}
+void printTask(void*){
+  uint32_t t0=millis();
+  size_t start=0;
+  if(pauseAfter && pauseAfter<rawLen){ Serial1.write(rawBuf,pauseAfter); Serial1.flush(); delay(pauseMs); start=pauseAfter; }
+  for(size_t i=start;i<rawLen;i+=64) Serial1.write(rawBuf+i, min((size_t)64, rawLen-i));
+  Serial1.flush();
+  logln("raw: printed " + String(rawLen) + " B in " + String(millis()-t0) + " ms");
+  status(String("taro-pc.local  ") + WiFi.localIP().toString() + "  " FW_VERSION, GREEN);
+  printing=false; vTaskDelete(nullptr);
+}
+
 void handleUpdateBody(){
   HTTPRaw& raw = http.raw();
   if(raw.status==RAW_START){
@@ -65,7 +89,7 @@ void setup(){
   logln("WiFi: " + WiFi.SSID() + " ip " + WiFi.localIP().toString());
   MDNS.begin("taro-pc"); MDNS.addService("http","tcp",80);
 
-  const char* hdrs[]={"X-Key"}; http.collectHeaders(hdrs,1);
+  const char* hdrs[]={"X-Key","X-Pause-After","X-Pause-Ms"}; http.collectHeaders(hdrs,3);   // query args are not parsed for raw POST bodies
   http.on("/", [](){ http.send(200,"text/plain", String("Taro-PC base " FW_VERSION "\nip ") + WiFi.localIP().toString() +
       "\nrssi " + WiFi.RSSI() + "\nuptime " + millis()/1000 + "s\nheap " + ESP.getFreeHeap() + "\n"); });
   http.on("/log", [](){ http.send(200,"text/plain", logbuf); });
@@ -75,6 +99,17 @@ void setup(){
       http.send(ok?200:500, "text/plain", ok ? "OK, rebooting\n" : String("FAIL ") + Update.errorString() + "\n");
       if(ok){ delay(300); ESP.restart(); } },
     handleUpdateBody);
+  http.on("/raw", HTTP_POST, [](){
+      if(!authed()) return;
+      if(printing){ http.send(409,"text/plain","busy\n"); return; }
+      pauseAfter=http.header("X-Pause-After").toInt(); pauseMs=http.header("X-Pause-Ms").toInt();
+      logln("raw: pause " + String(pauseMs) + " ms after " + String(pauseAfter) + " B");
+      printing=true; status("printing " + String(rawLen) + " B...", AMBER);
+      logln("raw: got " + String(rawLen) + " B");
+      xTaskCreatePinnedToCore(printTask,"print",4096,nullptr,1,nullptr,0);
+      http.send(200,"text/plain", String("queued ") + rawLen + " B\n"); },
+    rawBody);
+  http.on("/busy", [](){ http.send(200,"text/plain", printing?"1\n":"0\n"); });
   http.onNotFound([](){ http.send(404,"text/plain","not found\n"); });
   http.on("/print", [](){ if(!authed()) return; String t=http.arg("t"); Serial1.print(t+"\n\n\n"); Serial1.flush(); logln("print: "+t); http.send(200,"text/plain","printed\n"); });
   http.on("/reboot", [](){ if(!authed()) return; http.send(200,"text/plain","rebooting\n"); delay(200); ESP.restart(); });
