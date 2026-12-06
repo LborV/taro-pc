@@ -148,7 +148,7 @@ def main():
     save_tb(text_img(['Ответ карт:'], font('DejaVuSans-Bold.ttf', 26), 'center'), cm / 'ask.tb')
     for k, t in (('yes', 'ДА'), ('no', 'НЕТ'), ('maybe', 'ВОЗМОЖНО')):
         save_tb(text_img([t], fit_line(t, 'DejaVuSerif-Bold.ttf', (72, 60, 52)), 'center'), cm / f'ans_{k}.tb')
-    card_back(OUT / 'img/back.png')
+    (OUT / 'img').mkdir(parents=True, exist_ok=True); card_back(OUT / 'img/back.png')
     sounds(OUT / 'sfx')
     body = font('DejaVuSans-Bold.ttf', 22); adv = font('DejaVuSans-Bold.ttf', 24)
     for c in cards:

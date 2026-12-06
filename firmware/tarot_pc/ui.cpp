@@ -5,6 +5,9 @@
 
 static LGFX lcd;
 static LGFX_Sprite card(&lcd);
+static LGFX_Sprite face(&lcd);   // second side of the spinning card
+static LGFX_Sprite stage(&lcd);  // off-screen compose buffer (no flicker)
+static uint32_t idleSince = 0, spinT0 = 0; static int faceIdx = -1;
 static const lgfx::U8g2font F_BODY(u8g2_font_10x20_t_cyrillic);
 static const lgfx::U8g2font F_UNI(u8g2_font_unifont_t_cyrillic);
 
@@ -125,16 +128,44 @@ void uiBiosProgress(int pct) {
   lcd.drawRect(x, y, w, h, C_DIM);
   lcd.fillRect(x + 2, y + 2, (w - 4) * pct / 100, h - 4, C_AMBER);
 }
-void uiPressKey() {
-  lcd.fillRect(COLX, 170, TW, 260, C_BG);
-  text("Нажми клавишу:", COLX, 190, &F_UNI, 2, C_AMBER);
-  text("[1]  одна карта", COLX + 10, 250, &F_BODY, 1, C_AMBER);
-  text("[2]  расклад на день", COLX + 10, 280, &F_BODY, 1, C_AMBER);
-  text("[3]  да / нет", COLX + 10, 310, &F_BODY, 1, C_AMBER);
-  state = S_IDLE; lastBlink = 0;
+static const int SZ_W = 168, SZ_H = 280, SX = 400, SY = 250;   // spinning card: centre and size (0.7 zoom)
+static void loadFace() {
+  if (!face.getBuffer()) { face.setPsram(true); face.setColorDepth(16); face.createSprite(CW, CH); }
+  face.fillSprite(C_BG);
+  if (!deckSize()) return;
+  faceIdx = esp_random() % deckSize();
+  String p = "/img/" + deckCard(faceIdx).id + ".png";
+  if (SD.exists(p)) face.drawPngFile(SD, p.c_str(), 0, 0);
 }
-
+void uiPressKey() {
+  lcd.fillRect(WX, WY, WW, WH, C_BG);
+  window("TAROT.SYS");
+  text("ТАРО-ПК", 400, 52, &F_UNI, 2, C_AMBER, top_center);
+  loadCard("back"); loadFace();
+  if (!stage.getBuffer()) { stage.setPsram(true); stage.setColorDepth(16); stage.createSprite(SZ_W + 8, SZ_H + 8); }
+  const char* lbl[3] = { "[1] одна карта", "[2] расклад на день", "[3] да / нет" };
+  for (int i = 0; i < 3; i++) text(lbl[i], 140 + i * 260, 412, &F_BODY, 1, C_AMBER, top_center);
+  text("нажми клавишу", 400, 96, &F_BODY, 1, C_DIM, top_center);
+  state = S_IDLE; lastBlink = 0; spinT0 = millis(); idleSince = millis();
+}
+static void spinFrame() {
+  float t = (millis() - spinT0) / 1000.0f;
+  float a = t * 1.1f;                              // radians; one half-turn every ~2.9 s
+  float c = cosf(a);
+  bool back = c >= 0;
+  if (!back && faceIdx < 0) back = true;
+  static bool lastBack = true;
+  if (back && !lastBack) loadFace();              // new face each time the back comes round
+  lastBack = back;
+  float sx = fabsf(c) * 0.7f; if (sx < 0.02f) sx = 0.02f;
+  stage.fillSprite(C_BG);
+  (back ? card : face).pushRotateZoom(&stage, stage.width() / 2.0f, stage.height() / 2.0f, 0, sx, 0.7f);
+  int bw = (int)(SZ_W * fabsf(c)) + 2;            // thin edge so the card has thickness when edge-on
+  stage.drawRect(stage.width() / 2 - bw / 2 - 1, 3, bw + 2, SZ_H + 2, C_DIM);
+  stage.pushSprite(SX - stage.width() / 2, SY - stage.height() / 2);
+}
 void uiShowSingle(const Draw& d) {
+  idleSince = millis();
   const Card& c = deckCard(d.card);
   window("TAROT.SYS - одна карта");
   loadCard(c.id); cardFrame(); revealCard(CX, CY, d.rev);
@@ -148,6 +179,7 @@ void uiShowSingle(const Draw& d) {
 }
 
 void uiShowSpread(const Draw d[3]) {
+  idleSince = millis();
   window("TAROT.SYS - расклад на день " + todayStr());
   const char* lbl[3] = { "утро", "день", "вечер" };
   const float z = 0.6f; int cw = CW * z, ch = CH * z;
@@ -167,6 +199,7 @@ void uiShowSpread(const Draw d[3]) {
 }
 
 void uiShowYesNo(const Draw& d) {
+  idleSince = millis();
   const Card& c = deckCard(d.card);
   String a = d.rev ? c.yesRev : c.yesUp;
   window("TAROT.SYS - да / нет");
@@ -192,9 +225,9 @@ void uiMaintenance(const String& addr) {
 }
 
 void uiLoop() {
-  if (state == S_IDLE && millis() - lastBlink > 600) {
-    lastBlink = millis(); blinkOn = !blinkOn;
-    lcd.fillRect(COLX + 230, 192, 16, 30, blinkOn ? C_AMBER : C_BG);   // blinking cursor
-  }
+  static uint32_t lastFrame = 0;
+  if (state == S_IDLE && millis() - lastFrame > 40) { lastFrame = millis(); spinFrame(); }
+  if (state == S_CARD && !ticketBusy() && millis() - idleSince > 90000) uiPressKey();   // back to the menu after 1.5 min
   if (ticketBusy()) uiPrintProgress(ticketProgress); else if (shownPct >= 0) uiPrintProgress(-1);
 }
+void uiTouch() { idleSince = millis(); }
