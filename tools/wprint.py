@@ -48,7 +48,7 @@ def send_bands(img, band_rows, heat=(7, 140, 40), label=None):
     while urllib.request.urlopen(f'{HOST}/busy', timeout=5).read().strip() == b'1': time.sleep(1)
     print(urllib.request.urlopen(f'{HOST}/log', timeout=5).read().decode().strip().splitlines()[-1])
 
-def segmented(img, heat=(7, 140, 40), min_gap=2):
+def segmented(img, heat=(7, 140, 40), min_gap=2, band_wait=lambda h: 150 + h * 10, feed_wait=lambda k: 30 + k * 2):
     """Split at blank rows: blank runs -> ESC J n (feed, no data), ink runs -> own GS v 0.
     Each short band is buffered by the printer and printed in one go, so stop/start
     (which leaves a white gap) only happens on blank rows where it is invisible."""
@@ -62,13 +62,13 @@ def segmented(img, heat=(7, 140, 40), min_gap=2):
         if blank[y]:
             n = 0
             while y < H and blank[y]: n += 1; y += 1
-            while n: k = min(n, 255); chunk(bytes([27, 74, k]), 30 + k * 2); n -= k
+            while n: k = min(n, 255); chunk(bytes([27, 74, k]), feed_wait(k)); n -= k
             continue
         y0 = y
         while y < H and not all(blank[y:y + min_gap]): y += 1
         band = R[y0:y]; h = len(band); bands += 1
         chunk(bytes([29, 118, 0x30, 0, wb, 0, h & 255, h >> 8]), 120)   # printer drops the first data bytes if they follow the header at once -> image shifted
-        chunk(b''.join(band), 150 + h * 10)                              # let it finish printing before the next command
+        chunk(b''.join(band), band_wait(h))                              # let it finish printing before the next command
     chunk(bytes([27, 100, 4, 27, 55, 7, 80, 2]), 0)
     print(f'{bands} bands, {len(out)} B')
     return bytes(out)
