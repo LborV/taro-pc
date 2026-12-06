@@ -8,6 +8,7 @@
 #include "app.h"
 #include <SPI.h>
 #include <esp_psram.h>
+#include <esp_core_dump.h>
 
 static bool sdOk = false;
 
@@ -16,16 +17,30 @@ static void doKey(int k) {
   if (!deckSize()) { uiStatus("нет колоды на карте памяти", C_RED); return; }
   audioPlay("/sfx/click.wav");
   logln("key " + String(k + 1));
-  if (k == 0) { Draw d = deckRandom(); ticketSingle(d); uiShowSingle(d); }
+  uint32_t exp = prefGetU("exp", 0);              // debug: bit0 = skip screen, bit1 = skip printing
+  bool ui = !(exp & 1), pr = !(exp & 2);
+  if (k == 0) { Draw d = deckRandom(); if (pr) ticketSingle(d); if (ui) uiShowSingle(d); }
   else if (k == 1) {
     Draw d[3]; deckSpread(timeValid() ? todayYmd() : 19860101, d);
-    ticketSpread(d); uiShowSpread(d);
-  } else { Draw d = deckRandom(); ticketYesNo(d); uiShowYesNo(d); }
+    if (pr) ticketSpread(d); if (ui) uiShowSpread(d);
+  } else { Draw d = deckRandom(); if (pr) ticketYesNo(d); if (ui) uiShowYesNo(d); }
   uiStatus(ticketBusy() ? "печатаю билетик..." : "", C_AMBER);
 }
 
 void setup() {
   Serial.begin(115200);
+  const char* rr[] = { "unknown", "poweron", "ext", "sw", "panic", "int_wdt", "task_wdt", "wdt", "deepsleep", "brownout", "sdio" };
+  int r = esp_reset_reason();
+  logln(String("reset reason: ") + (r >= 0 && r <= 10 ? rr[r] : "?"));
+  {
+    static esp_core_dump_summary_t cs;
+    if (esp_core_dump_image_check() == ESP_OK && esp_core_dump_get_summary(&cs) == ESP_OK) {
+      String bt;
+      for (int i = 0; i < (int)cs.exc_bt_info.depth && i < 16; i++) bt += " 0x" + String(cs.exc_bt_info.bt[i], HEX);
+      logln(String("coredump: task ") + cs.exc_task + " pc 0x" + String(cs.exc_pc, HEX) + " bt" + bt);
+      esp_core_dump_image_erase();
+    }
+  }
   uiBegin();
   SPI.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
   sdOk = SD.begin(PIN_SD_CS, SPI, 20000000);
@@ -33,7 +48,7 @@ void setup() {
   timeBegin();
   keysBegin();
   bool maint = keysRaw() != 0;
-  audioBegin();
+  if (prefGetU("aud", 1)) audioBegin(); else logln("audio: disabled (nvs aud=0)");
   audioPlay("/sfx/floppy.wav", true);
 
   uiBiosLine("ТАРО-ПК BIOS v1.0  " BUILD_ID);

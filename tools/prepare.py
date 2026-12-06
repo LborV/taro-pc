@@ -159,9 +159,10 @@ def main():
             sfx = 'rev' if rev else 'up'
             save_tb(art(src, 300, rev), cd / f'art_{sfx}.tb')
             save_tb(art(src, 120, rev), cd / f'mini_{sfx}.tb')
+            save_tb(art(src, 240, rev), cd / f'mid_{sfx}.tb')      # spread: three cards stacked vertically
             save_tb(text_img(wrap(c['rev' if rev else 'up'], body), body), cd / f'{sfx}.tb')
             key = c['key_rev' if rev else 'key_up']
-            save_tb(text_img(wrap(f'{c["name"]}: {key}', body), body), cd / f'k{sfx}.tb')
+            save_tb(text_img(wrap(key, body), body, 'center'), cd / f'k{sfx}.tb')
         title = f'{c["num"]} · {c["name"]}' if c['num'] else c['name']
         save_tb(text_img([title], fit_line(title, 'DejaVuSerif-Bold.ttf', (30, 27, 24, 21)), 'center'), cd / 'name.tb')
         save_tb(text_img(wrap('Совет дня: ' + c['advice'], adv), adv), cd / 'adv.tb')

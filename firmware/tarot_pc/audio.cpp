@@ -67,7 +67,7 @@ void audioBegin() {
 }
 
 void audioPlay(const char* path, bool loop) {
-  if (!ok || !SD.exists(path)) return;
+  if (!task || !ok || !SD.exists(path)) return;
   nextPath = path; loopReq = loop; pending = true;
 }
-void audioStop() { stopReq = true; loopReq = false; }
+void audioStop() { if (!task) return; stopReq = true; loopReq = false; }

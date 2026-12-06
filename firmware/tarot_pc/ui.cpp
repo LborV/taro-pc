@@ -226,7 +226,7 @@ void uiMaintenance(const String& addr) {
 
 void uiLoop() {
   static uint32_t lastFrame = 0;
-  if (state == S_IDLE && millis() - lastFrame > 40) { lastFrame = millis(); spinFrame(); }
+  if (state == S_IDLE && !ticketBusy() && millis() - lastFrame > 40) { lastFrame = millis(); spinFrame(); }   // no SD/PSRAM-heavy animation while printing
   if (state == S_CARD && !ticketBusy() && millis() - idleSince > 90000) uiPressKey();   // back to the menu after 1.5 min
   if (ticketBusy()) uiPrintProgress(ticketProgress); else if (shownPct >= 0) uiPrintProgress(-1);
 }

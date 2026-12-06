@@ -130,6 +130,9 @@ static void webBegin() {
   http.on("/job", []() { if (!authed()) return; bool ok = ticketRawJob(http.arg("p")); http.send(ok ? 200 : 409, "text/plain", ok ? "started\n" : "refused\n"); });
   http.on("/reload", []() { if (!authed()) return; deckLoad(); http.send(200, "text/plain", String(deckSize()) + " cards\n"); });
   http.on("/dev", []() { if (!authed()) return; if (http.hasArg("on")) prefPutU("dev", http.arg("on").toInt()); http.send(200, "text/plain", String(prefGetU("dev", 1)) + "\n"); });
+  http.on("/pfx", []() { if (!authed()) return; if (http.hasArg("on")) prefPutU("pfx", http.arg("on").toInt()); http.send(200, "text/plain", String(prefGetU("pfx", 0)) + "\n"); });
+  http.on("/exp", []() { if (!authed()) return; if (http.hasArg("m")) prefPutU("exp", http.arg("m").toInt()); http.send(200, "text/plain", String(prefGetU("exp", 0)) + "\n"); });
+  http.on("/nvs", []() { if (!authed()) return; String k = http.arg("k"); if (http.hasArg("v")) prefPutU(k.c_str(), http.arg("v").toInt()); http.send(200, "text/plain", k + "=" + String(prefGetU(k.c_str(), 0)) + "\n"); });
   http.on("/reboot", []() { if (!authed()) return; http.send(200, "text/plain", "rebooting\n"); delay(200); ESP.restart(); });
   http.onNotFound([]() { http.send(404, "text/plain", "not found\n"); });
   http.begin();

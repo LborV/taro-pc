@@ -80,13 +80,23 @@ static int date(int y) {                 // "06.12.2026" from digit strips, cent
 static String cdir(const Draw& d) { return "/print/" + deckCard(d.card).id + "/"; }
 
 // ---------------- printer
+// Feed the UART in small pieces and sleep while its buffer is full. A single big
+// Serial1.write() busy-polls the IDF ring buffer for the whole ~12 s a card image takes at
+// 19200 baud, starving IDLE0 -> task watchdog reset mid-ticket (found via the core dump).
+static void uartOut(const uint8_t* b, size_t n) {
+  while (n) {
+    size_t k = min(n, (size_t)128);
+    while ((size_t)Serial1.availableForWrite() < k) vTaskDelay(1);
+    Serial1.write(b, k); b += k; n -= k;
+  }
+}
 static void wr(const uint8_t* b, size_t n, uint32_t pauseMs) {
-  Serial1.write(b, n); Serial1.flush();
+  uartOut(b, n); Serial1.flush();
   if (pauseMs) delay(pauseMs);
 }
 static void printTask(void*) {
   uint32_t t0 = millis();
-  audioPlay("/sfx/floppy.wav", true);
+  if (prefGetU("pfx", 1)) audioPlay("/sfx/floppy.wav", true);   // floppy chatter while printing (nvs pfx=0 mutes)
   uint8_t init[] = { 27, '@', 27, '7', 7, 140, 40 };
   wr(init, sizeof init, 100);
   auto blank = [](int y) { const uint8_t* p = canvas + y * W_BYTES; for (int i = 0; i < W_BYTES; i++) if (p[i]) return false; return true; };
@@ -139,20 +149,16 @@ bool ticketSingle(const Draw& d) {
   return start();
 }
 
-bool ticketSpread(const Draw d[3]) {
+bool ticketSpread(const Draw d[3]) {          // vertical: three cards one under another
   if (busy || !canvas) return false;
   clear();
   int y = header(4);
-  y = put("/print/common/spread.tb", y, 1, 10);
-  int maxh = 0;
+  y = put("/print/common/spread.tb", y, 1, 12);
   for (int i = 0; i < 3; i++) {
-    Strip s; if (!load(cdir(d[i]) + (d[i].rev ? "mini_rev.tb" : "mini_up.tb"), s)) continue;
-    blit(s.d, s.w, s.h, 4 + i * 128, y); maxh = max(maxh, s.h);
-  }
-  y += maxh + 10;
-  for (int i = 0; i < 3; i++) {
-    y = put("/print/common/lbl" + String(i) + ".tb", y, 0, 2);
-    y = put(cdir(d[i]) + (d[i].rev ? "krev.tb" : "kup.tb"), y, 0, 8);
+    y = put("/print/common/lbl" + String(i) + ".tb", y, 1, 6);
+    y = put(cdir(d[i]) + (d[i].rev ? "mid_rev.tb" : "mid_up.tb"), y, 1, 8);
+    y = put(cdir(d[i]) + "name.tb", y, 1, 2);
+    y = put(cdir(d[i]) + (d[i].rev ? "krev.tb" : "kup.tb"), y, 1, 14);
   }
   y = hline(y);
   y = put(cdir(d[1]) + "adv.tb", y, 0, 6);
@@ -168,7 +174,7 @@ bool ticketYesNo(const Draw& d) {
   int y = header(4);
   y = put("/print/common/ask.tb", y, 1, 6);
   y = put("/print/common/ans_" + ans + ".tb", y, 1, 12);
-  y = put(c + (d.rev ? "mini_rev.tb" : "mini_up.tb"), y, 1, 8);
+  y = put(c + (d.rev ? "art_rev.tb" : "art_up.tb"), y, 1, 10);
   y = put(c + "name.tb", y, 1, 4);
   y = put(d.rev ? "/print/common/pos_rev.tb" : "/print/common/pos_up.tb", y, 1, 6);
   return start();
@@ -183,7 +189,7 @@ static void jobTask(void*) {
   while (f && f.available() >= 6) {
     uint8_t h[6]; f.read(h, 6);
     uint32_t len = h[0] | (h[1] << 8) | (h[2] << 16) | ((uint32_t)h[3] << 24); uint16_t pm = h[4] | (h[5] << 8);
-    while (len) { size_t k = min((uint32_t)(64 * 1024), len); f.read(b, k); Serial1.write(b, k); len -= k; }
+    while (len) { size_t k = min((uint32_t)(64 * 1024), len); f.read(b, k); uartOut(b, k); len -= k; }
     Serial1.flush(); if (pm) delay(pm);
   }
   if (f) f.close();
