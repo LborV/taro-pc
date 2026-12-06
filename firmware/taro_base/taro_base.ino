@@ -44,7 +44,7 @@ bool authed(){ if(http.header("X-Key")==OTA_KEY || http.arg("key")==OTA_KEY) ret
 
 // ---- raw printer passthrough: POST /raw?key=..&pause_after=N&pause_ms=M  body = ESC/POS bytes
 uint8_t* rawBuf=nullptr; size_t rawLen=0, rawCap=0; volatile bool printing=false;
-size_t pauseAfter=0; uint32_t pauseMs=0;
+size_t pauseAfter=0; uint32_t pauseMs=0; size_t rowBytes=0; uint32_t rowMs=0; bool framed=false;
 void rawBody(){
   HTTPRaw& raw=http.raw();
   if(raw.status==RAW_START){
@@ -57,9 +57,21 @@ void rawBody(){
 }
 void printTask(void*){
   uint32_t t0=millis();
+  if(framed){   // body = repeated [u32 len LE][u16 pause_ms LE][len bytes]: write chunk, flush, wait pause_ms
+    size_t i=0; int n=0;
+    while(i+6<=rawLen){
+      uint32_t len=rawBuf[i]|(rawBuf[i+1]<<8)|(rawBuf[i+2]<<16)|((uint32_t)rawBuf[i+3]<<24); uint16_t pm=rawBuf[i+4]|(rawBuf[i+5]<<8); i+=6;
+      if(i+len>rawLen) break;
+      Serial1.write(rawBuf+i,len); Serial1.flush(); if(pm) delay(pm); i+=len; n++;
+    }
+    logln("raw: framed " + String(n) + " chunks in " + String(millis()-t0) + " ms");
+    status(String("taro-pc.local  ") + WiFi.localIP().toString() + "  " FW_VERSION, GREEN);
+    printing=false; vTaskDelete(nullptr); return;
+  }
   size_t start=0;
   if(pauseAfter && pauseAfter<rawLen){ Serial1.write(rawBuf,pauseAfter); Serial1.flush(); delay(pauseMs); start=pauseAfter; }
-  for(size_t i=start;i<rawLen;i+=64) Serial1.write(rawBuf+i, min((size_t)64, rawLen-i));
+  size_t step = rowBytes ? rowBytes : 64;
+  for(size_t i=start;i<rawLen;i+=step){ Serial1.write(rawBuf+i, min(step, rawLen-i)); if(rowMs){ Serial1.flush(); delay(rowMs); } }
   Serial1.flush();
   logln("raw: printed " + String(rawLen) + " B in " + String(millis()-t0) + " ms");
   status(String("taro-pc.local  ") + WiFi.localIP().toString() + "  " FW_VERSION, GREEN);
@@ -93,7 +105,7 @@ void setup(){
   logln("WiFi: " + WiFi.SSID() + " ip " + WiFi.localIP().toString());
   MDNS.begin("taro-pc"); MDNS.addService("http","tcp",80);
 
-  const char* hdrs[]={"X-Key","X-Pause-After","X-Pause-Ms"}; http.collectHeaders(hdrs,3);   // query args are not parsed for raw POST bodies
+  const char* hdrs[]={"X-Key","X-Pause-After","X-Pause-Ms","X-Row-Bytes","X-Row-Ms","X-Framed"}; http.collectHeaders(hdrs,6);   // query args are not parsed for raw POST bodies
   http.on("/", [](){ http.send(200,"text/plain", String("Taro-PC base " FW_VERSION "\nip ") + WiFi.localIP().toString() +
       "\nrssi " + WiFi.RSSI() + "\nuptime " + millis()/1000 + "s\nheap " + ESP.getFreeHeap() + "\n"); });
   http.on("/log", [](){ http.send(200,"text/plain", logbuf); });
@@ -107,7 +119,8 @@ void setup(){
       if(!authed()) return;
       if(printing){ http.send(409,"text/plain","busy\n"); return; }
       pauseAfter=http.header("X-Pause-After").toInt(); pauseMs=http.header("X-Pause-Ms").toInt();
-      logln("raw: pause " + String(pauseMs) + " ms after " + String(pauseAfter) + " B");
+      framed=http.header("X-Framed")=="1"; rowBytes=http.header("X-Row-Bytes").toInt(); rowMs=http.header("X-Row-Ms").toInt();
+      logln("raw: pause " + String(pauseMs) + " ms after " + String(pauseAfter) + " B, rows " + String(rowBytes) + " B +" + String(rowMs) + " ms");
       printing=true; status("printing " + String(rawLen) + " B...", AMBER);
       logln("raw: got " + String(rawLen) + " B");
       xTaskCreatePinnedToCore(printTask,"print",4096,nullptr,1,nullptr,0);
