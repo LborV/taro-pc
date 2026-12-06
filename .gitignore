@@ -2,3 +2,5 @@ __pycache__/
 .mcp-server.log
 *.pyc
 vendor/crowpanel5_bare.step
+firmware/*/ota_key.h
+firmware/*/build/

@@ -1,0 +1,64 @@
+// Taro-PC base firmware: Wi-Fi (WiFiManager portal "Taro-PC-setup"), mDNS taro-pc.local,
+// HTTP OTA + remote log + printer test, so the panel can live on the PSU without the laptop.
+//   GET  /            status
+//   GET  /log         recent log lines
+//   POST /update      raw .bin body, header X-Key: <OTA_KEY>  -> flash + reboot
+//   GET  /print?t=..  print a text line on the thermal printer (key required)
+//   GET  /reboot      (key required)
+#include <WiFi.h>
+#include <WiFiManager.h>
+#include <ESPmDNS.h>
+#include <WebServer.h>
+#include <Update.h>
+#include "ota_key.h"
+
+#define PRINTER_TX 38
+#define PRINTER_BAUD 9600
+#define FW_VERSION __DATE__ " " __TIME__
+
+WebServer http(80);
+String logbuf;
+void logln(const String& s){ Serial.println(s); logbuf += String(millis()/1000) + "s " + s + "\n"; if(logbuf.length()>4000) logbuf.remove(0, logbuf.length()-4000); }
+bool authed(){ if(http.header("X-Key")==OTA_KEY || http.arg("key")==OTA_KEY) return true; http.send(403,"text/plain","bad key\n"); return false; }
+
+void handleUpdateBody(){
+  HTTPRaw& raw = http.raw();
+  if(raw.status==RAW_START){
+    if(http.header("X-Key")!=OTA_KEY){ logln("OTA: bad key"); return; }
+    logln("OTA: start"); if(!Update.begin(UPDATE_SIZE_UNKNOWN)) logln("OTA: begin failed");
+  } else if(raw.status==RAW_WRITE){
+    if(Update.isRunning() && Update.write(raw.buf, raw.currentSize)!=raw.currentSize) logln("OTA: write failed");
+  } else if(raw.status==RAW_END){
+    if(Update.isRunning()){ if(Update.end(true)) logln("OTA: ok, " + String(raw.totalSize) + " bytes"); else logln("OTA: end failed " + String(Update.errorString())); }
+  }
+}
+
+void setup(){
+  Serial.begin(115200);
+  Serial1.begin(PRINTER_BAUD, SERIAL_8N1, -1, PRINTER_TX);
+  delay(300); Serial1.write('\n');                      // absorb the TX start-up glitch
+  logln("Taro-PC base " FW_VERSION);
+
+  WiFi.setHostname("taro-pc");
+  WiFiManager wm; wm.setConnectTimeout(15); wm.setConfigPortalTimeout(600);
+  if(!wm.autoConnect("Taro-PC-setup")){ logln("WiFi: portal timeout, reboot"); ESP.restart(); }
+  logln("WiFi: " + WiFi.SSID() + " ip " + WiFi.localIP().toString());
+  MDNS.begin("taro-pc"); MDNS.addService("http","tcp",80);
+
+  const char* hdrs[]={"X-Key"}; http.collectHeaders(hdrs,1);
+  http.on("/", [](){ http.send(200,"text/plain", String("Taro-PC base " FW_VERSION "\nip ") + WiFi.localIP().toString() +
+      "\nrssi " + WiFi.RSSI() + "\nuptime " + millis()/1000 + "s\nheap " + ESP.getFreeHeap() + "\n"); });
+  http.on("/log", [](){ http.send(200,"text/plain", logbuf); });
+  http.on("/update", HTTP_POST, [](){
+      if(!authed()) return;
+      bool ok = !Update.hasError() && Update.isFinished();
+      http.send(ok?200:500, "text/plain", ok ? "OK, rebooting\n" : String("FAIL ") + Update.errorString() + "\n");
+      if(ok){ delay(300); ESP.restart(); } },
+    handleUpdateBody);
+  http.onNotFound([](){ http.send(404,"text/plain","not found\n"); });
+  http.on("/print", [](){ if(!authed()) return; String t=http.arg("t"); Serial1.print(t+"\n\n\n"); Serial1.flush(); logln("print: "+t); http.send(200,"text/plain","printed\n"); });
+  http.on("/reboot", [](){ if(!authed()) return; http.send(200,"text/plain","rebooting\n"); delay(200); ESP.restart(); });
+  http.begin();
+  logln("HTTP ready: http://taro-pc.local/");
+}
+void loop(){ http.handleClient(); }

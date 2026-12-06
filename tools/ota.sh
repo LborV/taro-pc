@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Build a sketch and flash it to the panel over Wi-Fi (taro_base HTTP OTA).
+# usage: tools/ota.sh firmware/<sketch> [host]     (host default taro-pc.local)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+SK=${1:?sketch dir}; HOST=${2:-taro-pc.local}
+KEY=$(sed -n 's/.*OTA_KEY "\(.*\)".*/\1/p' firmware/taro_base/ota_key.h)
+arduino-cli compile -b esp32:esp32:esp32s3:PSRAM=opi --output-dir "$SK/build" "$SK" | grep -E "Sketch uses|error" || true
+BIN=$(ls "$SK"/build/*.ino.bin)
+echo "uploading $BIN -> $HOST"
+curl -sS --fail -m 120 -H "X-Key: $KEY" -H "Content-Type: application/octet-stream" --data-binary @"$BIN" "http://$HOST/update"
+for i in $(seq 1 30); do sleep 2; curl -s -m 2 "http://$HOST/" && exit 0; done
+echo "device did not come back" >&2; exit 1
