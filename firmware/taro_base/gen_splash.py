@@ -13,4 +13,7 @@ with open('splash_text.h','w') as o:
     o.write(bmp('TITLE','ТАРО-ПК','DejaVuSerif-Bold.ttf',110))
     o.write(bmp('SUB','гадальный компьютер · 1986','DejaVuSans.ttf',30))
     o.write(bmp('WAIT','загрузка колоды…','DejaVuSans.ttf',26))
+    o.write(bmp('K0','одна карта','DejaVuSans-Bold.ttf',26))
+    o.write(bmp('K1','три карты','DejaVuSans-Bold.ttf',26))
+    o.write(bmp('K2','да / нет','DejaVuSans-Bold.ttf',26))
 print(open('splash_text.h').read()[:120])

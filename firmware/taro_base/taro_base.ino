@@ -12,6 +12,7 @@
 #include <Update.h>
 #include "ota_key.h"
 #include <Preferences.h>
+#include <Wire.h>
 #include "display.h"
 #include "splash_text.h"
 
@@ -31,12 +32,42 @@ void status(const String& s, uint16_t col=DIM){             // bottom status lin
   lcd.fillRect(0,440,800,40,BG); lcd.setFont(&fonts::FreeMono12pt7b); lcd.setTextColor(col,BG);
   lcd.setTextDatum(middle_center); lcd.drawString(s,400,458);
 }
+// ---- keys: PCF8574 @0x20 on the panel I2C (SDA IO19, SCL IO20); P0..P2 -> key -> GND (active low)
+#define PCF_ADDR 0x20
+bool pcfOk=false; uint8_t keyState=0, keyStable=0; uint32_t keyChanged=0; uint32_t pressCount[3]={0,0,0};
+const uint8_t* KLBL[3]={K0,K1,K2}; const uint16_t KW[3]={K0_W,K1_W,K2_W}, KH[3]={K0_H,K1_H,K2_H};
+void drawKey(int i, bool down){
+  int w=220,h=70,x=40+i*250,y=320;
+  uint16_t fg = down ? BG : AMBER, bg = down ? AMBER : BG;
+  lcd.fillRoundRect(x,y,w,h,10,bg); lcd.drawRoundRect(x,y,w,h,10,AMBER); lcd.drawRoundRect(x+1,y+1,w-2,h-2,9,AMBER);
+  lcd.drawBitmap(x+(w-KW[i])/2, y+(h-KH[i])/2, KLBL[i], KW[i], KH[i], fg);
+  lcd.setFont(&fonts::FreeMono9pt7b); lcd.setTextColor(down?BG:DIM, bg); lcd.setTextDatum(bottom_right);
+  lcd.drawString(String(pressCount[i]), x+w-8, y+h-4);
+}
+uint8_t pcfRead(){ if(Wire.requestFrom(PCF_ADDR,1)!=1) return 0xFF; return Wire.read(); }
+void keysSetup(){
+  Wire.begin(19,20,100000);
+  String found; for(uint8_t a=1;a<127;a++){ Wire.beginTransmission(a); if(Wire.endTransmission()==0) found += " 0x" + String(a,HEX); }
+  logln("I2C:" + (found.length()?found:String(" none")));
+  Wire.beginTransmission(PCF_ADDR); Wire.write(0xFF); pcfOk = Wire.endTransmission()==0;   // all pins = inputs (weak pull-up)
+  logln(String("PCF8574 ") + (pcfOk?"ok":"NOT FOUND"));
+  for(int i=0;i<3;i++) drawKey(i,false);
+  if(!pcfOk){ lcd.setFont(&fonts::FreeMono12pt7b); lcd.setTextColor(0xF800,BG); lcd.setTextDatum(middle_center); lcd.drawString("PCF8574 not found",400,410); }
+}
+void keysLoop(){
+  static uint32_t last=0; if(!pcfOk || millis()-last<10) return; last=millis();
+  uint8_t s = (~pcfRead()) & 0x07;                       // 1 = pressed
+  if(s!=keyState){ keyState=s; keyChanged=millis(); }
+  if(millis()-keyChanged>25 && keyStable!=keyState){      // debounced change
+    uint8_t diff=keyStable^keyState; keyStable=keyState;
+    for(int i=0;i<3;i++) if(diff&(1<<i)){ bool d=keyStable&(1<<i); if(d){ pressCount[i]++; logln("key " + String(i) + " down"); } drawKey(i,d); }
+  }
+}
 void splash(){
   lcd.fillScreen(BG);
   for(int i=0;i<3;i++) lcd.drawRect(14+i*6,14+i*6,800-28-i*12,480-28-i*12, i==1?AMBER:DIM);
   lcd.drawBitmap((800-TITLE_W)/2,120,TITLE,TITLE_W,TITLE_H,AMBER);
   lcd.drawBitmap((800-SUB_W)/2,120+TITLE_H+30,SUB,SUB_W,SUB_H,0xFFFF);
-  lcd.drawBitmap((800-WAIT_W)/2,330,WAIT,WAIT_W,WAIT_H,DIM);
 }
 String logbuf;
 void logln(const String& s){ Serial.println(s); logbuf += String(millis()/1000) + "s " + s + "\n"; if(logbuf.length()>4000) logbuf.remove(0, logbuf.length()-4000); }
@@ -96,7 +127,7 @@ void setup(){
   Serial1.begin(printerBaud, SERIAL_8N1, -1, PRINTER_TX);
   delay(300); Serial1.write(27); Serial1.write('@');      // ESC @ clears junk from the TX start-up glitch (a newline would print it)
   logln("Taro-PC base " FW_VERSION); logln("printer baud " + String(printerBaud));
-  lcd.init(); lcd.setBrightness(200); splash(); status("WiFi...");
+  lcd.init(); lcd.setBrightness(200); splash(); keysSetup(); status("WiFi...");
 
   WiFi.setHostname("taro-pc");
   WiFiManager wm; wm.setConnectTimeout(15); wm.setConfigPortalTimeout(600);
@@ -129,6 +160,7 @@ void setup(){
   http.on("/baud", [](){ if(!authed()) return; uint32_t b=http.arg("b").toInt();
       if(b){ printerBaud=b; prefs.putUInt("baud",b); Serial1.updateBaudRate(b); logln("printer baud -> "+String(b)); }
       http.send(200,"text/plain", String(printerBaud)+"\n"); });
+  http.on("/keys", [](){ http.send(200,"text/plain", String("pcf ")+(pcfOk?"ok":"missing")+" state "+keyStable+" counts "+pressCount[0]+","+pressCount[1]+","+pressCount[2]+"\n"); });
   http.on("/busy", [](){ http.send(200,"text/plain", printing?"1\n":"0\n"); });
   http.onNotFound([](){ http.send(404,"text/plain","not found\n"); });
   http.on("/print", [](){ if(!authed()) return; String t=http.arg("t"); Serial1.print(t+"\n\n\n"); Serial1.flush(); logln("print: "+t); http.send(200,"text/plain","printed\n"); });
@@ -137,4 +169,4 @@ void setup(){
   logln("HTTP ready: http://taro-pc.local/");
   status(String("taro-pc.local  ") + WiFi.localIP().toString() + "  " FW_VERSION, GREEN);
 }
-void loop(){ http.handleClient(); }
+void loop(){ http.handleClient(); keysLoop(); }
