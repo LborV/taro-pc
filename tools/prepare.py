@@ -123,6 +123,22 @@ def sounds(dst):
         ch.append(s * env * 0.9)
     wav(dst / 'chord.wav', ch)
 
+# ---------------- spread texts (firmware builds the same strings for the screen from cards.tsv / summary.tsv)
+LEADS = ('Утром тебя ждёт', 'Днём тебя ждёт', 'Вечером тебя ждёт')
+def period_text(pos, key, meaning): return f'{LEADS[pos]}: {key[:1].lower() + key[1:]}. {meaning}'
+SUMMARY = {
+    'r0': 'Все карты легли прямо: день обещает быть ясным и открытым, многое сложится само.',
+    'r1': 'Одна карта перевёрнута: день в целом добрый, но в одном деле будь внимательнее.',
+    'r2': 'Две карты перевёрнуты: день потребует терпения, не торопись и не спорь с обстоятельствами.',
+    'r3': 'Все карты перевёрнуты: это день для отдыха и тишины, большие решения лучше отложить.',
+    'maj': 'Старшие арканы говорят, что события дня важнее, чем кажутся. Прислушайся к знакам.',
+    'wands': 'Жезлы задают тон: много энергии, идей и движения. Действуй смело.',
+    'cups': 'Кубки задают тон: день про чувства, близких людей и тепло.',
+    'swords': 'Мечи задают тон: день про мысли, разговоры и решения. Говори прямо, но мягко.',
+    'pents': 'Пентакли задают тон: день про дела, деньги и заботу о себе.',
+    'mix': 'Масти разные: день будет разнообразным, найди в нём время для себя.',
+}
+
 # ---------------- main
 def main():
     only = None
@@ -144,11 +160,16 @@ def main():
     save_tb(text_img(['прямое положение'], fp, 'center'), cm / 'pos_up.tb')
     save_tb(text_img(['перевёрнутое положение'], fp, 'center'), cm / 'pos_rev.tb')
     save_tb(text_img(['РАСКЛАД НА ДЕНЬ'], font('DejaVuSerif-Bold.ttf', 28), 'center'), cm / 'spread.tb')
-    for i, l in enumerate(('Утро', 'День', 'Вечер')): save_tb(text_img([l], font('DejaVuSerif-Bold.ttf', 24)), cm / f'lbl{i}.tb')
+    for i, l in enumerate(('УТРО', 'ДЕНЬ', 'ВЕЧЕР')): save_tb(text_img([l], font('DejaVuSerif-Bold.ttf', 24)), cm / f'lbl{i}.tb')
     save_tb(text_img(['Ответ карт:'], font('DejaVuSans-Bold.ttf', 26), 'center'), cm / 'ask.tb')
     for k, t in (('yes', 'ДА'), ('no', 'НЕТ'), ('maybe', 'ВОЗМОЖНО')):
         save_tb(text_img([t], fit_line(t, 'DejaVuSerif-Bold.ttf', (72, 60, 52)), 'center'), cm / f'ans_{k}.tb')
     (OUT / 'img').mkdir(parents=True, exist_ok=True); card_back(OUT / 'img/back.png')
+    with open(OUT / 'summary.tsv', 'w') as f:
+        for k, v in SUMMARY.items(): f.write(f'{k}\t{v}\n')
+    sb = font('DejaVuSans-Bold.ttf', 22)
+    for k, v in SUMMARY.items(): save_tb(text_img(wrap(v, sb), sb), cm / f'sum_{k}.tb')
+    save_tb(text_img(['ИТОГ ДНЯ'], font('DejaVuSerif-Bold.ttf', 28), 'center'), cm / 'sum_title.tb')
     sounds(OUT / 'sfx')
     body = font('DejaVuSans-Bold.ttf', 22); adv = font('DejaVuSans-Bold.ttf', 24)
     for c in cards:
@@ -162,6 +183,8 @@ def main():
             save_tb(art(src, 240, rev), cd / f'mid_{sfx}.tb')      # spread: three cards stacked vertically
             save_tb(text_img(wrap(c['rev' if rev else 'up'], body), body), cd / f'{sfx}.tb')
             key = c['key_rev' if rev else 'key_up']
+            for pos in range(3):
+                save_tb(text_img(wrap(period_text(pos, key, c['rev' if rev else 'up']), body), body), cd / f'p{pos}_{sfx}.tb')
             save_tb(text_img(wrap(key, body), body, 'center'), cd / f'k{sfx}.tb')
         title = f'{c["num"]} · {c["name"]}' if c['num'] else c['name']
         save_tb(text_img([title], fit_line(title, 'DejaVuSerif-Bold.ttf', (30, 27, 24, 21)), 'center'), cd / 'name.tb')

@@ -11,9 +11,12 @@
 #include <esp_core_dump.h>
 
 static bool sdOk = false;
+#define ANYKEY "нажми любую клавишу - вернуться в меню"
+static String idleStatus() { return netUp() ? netAddr() : (timeValid() ? todayStr() : String("")); }
 
 static void doKey(int k) {
-  if (ticketBusy()) { uiStatus("идёт печать, подожди...", C_AMBER); return; }
+  if (ticketBusy()) { uiStatus("идёт печать - клавиши заработают после билетика", C_AMBER); return; }
+  if (uiShowing()) { audioPlay("/sfx/click.wav"); uiPressKey(); uiStatus(idleStatus(), C_DIM); return; }
   if (!deckSize()) { uiStatus("нет колоды на карте памяти", C_RED); return; }
   audioPlay("/sfx/click.wav");
   logln("key " + String(k + 1));
@@ -24,7 +27,7 @@ static void doKey(int k) {
     Draw d[3]; deckSpread(timeValid() ? todayYmd() : 19860101, d);
     if (pr) ticketSpread(d); if (ui) uiShowSpread(d);
   } else { Draw d = deckRandom(); if (pr) ticketYesNo(d); if (ui) uiShowYesNo(d); }
-  uiStatus(ticketBusy() ? "печатаю билетик..." : "", C_AMBER);
+  uiStatus(ticketBusy() ? "печатаю билетик... клавиши отключены" : ANYKEY, C_AMBER);
 }
 
 void setup() {
@@ -77,7 +80,7 @@ void loop() {
   if (k < 0 && netKeyRequest >= 0) { k = netKeyRequest; netKeyRequest = -1; }
   if (k >= 0 && k < 3) doKey(k);
   static bool wasBusy = false;
-  if (wasBusy && !ticketBusy()) uiStatus(netUp() ? netAddr() : todayStr(), C_DIM);
+  if (wasBusy && !ticketBusy()) { if (uiShowing()) uiStatus(ANYKEY, C_AMBER); else uiStatus(idleStatus(), C_DIM); }
   wasBusy = ticketBusy();
   timeSaveTick();
   uiLoop();

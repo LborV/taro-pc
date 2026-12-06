@@ -46,6 +46,9 @@ const Card& deckCard(int i);
 Draw deckRandom();
 void deckSpread(uint32_t yyyymmdd, Draw out[3]);
 String drawTitle(const Draw& d);       // "XIX · СОЛНЦЕ"
+String periodText(int pos, const Draw& d);          // "Утром тебя ждёт: ..."
+String spreadSummary(const Draw d[3]);
+void spreadSummaryKeys(const Draw d[3], String& tone, String& dom);
 
 // ---------------- hw (hw.cpp): keys, time, NVS
 bool keysBegin();
@@ -96,3 +99,4 @@ void uiStatus(const String& s, uint16_t col = C_DIM);
 void uiPrintProgress(int pct);         // bottom bar while printing, pct<0 hides
 void uiMaintenance(const String& addr);
 void uiLoop();
+bool uiShowing();                      // a reading is on screen (waits for any key)

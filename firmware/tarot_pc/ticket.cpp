@@ -6,7 +6,7 @@
 #include "app.h"
 
 #define W_BYTES 48
-#define MAX_ROWS 2400
+#define MAX_ROWS 4000
 
 static uint8_t* canvas = nullptr;
 static int rows = 0;                   // used height
@@ -149,17 +149,24 @@ bool ticketSingle(const Draw& d) {
   return start();
 }
 
-bool ticketSpread(const Draw d[3]) {          // vertical: three cards one under another
+bool ticketSpread(const Draw d[3]) {          // vertical: morning / day / evening, then the summary
   if (busy || !canvas) return false;
   clear();
   int y = header(4);
-  y = put("/print/common/spread.tb", y, 1, 12);
+  y = put("/print/common/spread.tb", y, 1, 14);
   for (int i = 0; i < 3; i++) {
+    String sfx = d[i].rev ? "rev" : "up";
     y = put("/print/common/lbl" + String(i) + ".tb", y, 1, 6);
-    y = put(cdir(d[i]) + (d[i].rev ? "mid_rev.tb" : "mid_up.tb"), y, 1, 8);
+    y = put(cdir(d[i]) + "mid_" + sfx + ".tb", y, 1, 8);
     y = put(cdir(d[i]) + "name.tb", y, 1, 2);
-    y = put(cdir(d[i]) + (d[i].rev ? "krev.tb" : "kup.tb"), y, 1, 14);
+    y = put(d[i].rev ? "/print/common/pos_rev.tb" : "/print/common/pos_up.tb", y, 1, 6);
+    y = put(cdir(d[i]) + "p" + String(i) + "_" + sfx + ".tb", y, 0, 10);
+    y = hline(y, 120, 264, 1);
   }
+  String tone, dom; spreadSummaryKeys(d, tone, dom);
+  y = put("/print/common/sum_title.tb", y, 1, 6);
+  y = put("/print/common/sum_" + tone + ".tb", y, 0, 4);
+  y = put("/print/common/sum_" + dom + ".tb", y, 0, 8);
   y = hline(y);
   y = put(cdir(d[1]) + "adv.tb", y, 0, 6);
   return start();

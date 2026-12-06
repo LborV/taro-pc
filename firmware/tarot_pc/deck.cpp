@@ -2,6 +2,7 @@
 #include "app.h"
 
 static std::vector<Card> cards;
+static void summaryLoad();
 
 static String field(const String& line, int idx) {
   int start = 0;
@@ -27,6 +28,7 @@ bool deckLoad() {
     if (c.id.length()) cards.push_back(c);
   }
   f.close();
+  summaryLoad();
   logln("deck: " + String(cards.size()) + " cards");
   return !cards.empty();
 }
@@ -62,4 +64,34 @@ void deckSpread(uint32_t ymd, Draw out[3]) {
 String drawTitle(const Draw& d) {
   const Card& c = cards[d.card];
   return c.num.length() ? c.num + " · " + c.name : c.name;
+}
+
+// ---------------- spread texts (same wording as tools/prepare.py, which renders them for the printer)
+static std::vector<std::pair<String, String>> summary;
+static void summaryLoad() {
+  summary.clear();
+  File f = SD.open("/summary.tsv"); if (!f) return;
+  while (f.available()) { String l = f.readStringUntil('\n'); l.trim(); int t = l.indexOf('\t'); if (t > 0) summary.push_back({ l.substring(0, t), l.substring(t + 1) }); }
+  f.close();
+}
+static String sumText(const String& k) { for (auto& p : summary) if (p.first == k) return p.second; return ""; }
+static String suitOf(const String& id) { for (const char* s : { "maj", "wands", "cups", "swords", "pents" }) if (id.startsWith(s)) return s; return "mix"; }
+void spreadSummaryKeys(const Draw d[3], String& tone, String& dom) {
+  int r = 0; for (int i = 0; i < 3; i++) r += d[i].rev;
+  tone = "r" + String(r);
+  String s[3]; for (int i = 0; i < 3; i++) s[i] = suitOf(cards[d[i].card].id);
+  dom = "mix";
+  for (int i = 0; i < 3; i++) for (int j = i + 1; j < 3; j++) if (s[i] == s[j]) dom = s[i];
+}
+String spreadSummary(const Draw d[3]) {
+  if (summary.empty()) summaryLoad();
+  String t, m; spreadSummaryKeys(d, t, m);
+  return sumText(t) + " " + sumText(m);
+}
+String periodText(int pos, const Draw& d) {
+  static const char* lead[3] = { "Утром тебя ждёт", "Днём тебя ждёт", "Вечером тебя ждёт" };
+  const Card& c = cards[d.card];
+  String key = d.rev ? c.keyRev : c.keyUp;
+  if (key.length() >= 2) { String f = key.substring(0, 2); f.toLowerCase(); key = f + key.substring(2); }   // UTF-8 Cyrillic: 2 bytes
+  return String(lead[pos]) + ": " + key + ". " + (d.rev ? c.rev : c.up);
 }

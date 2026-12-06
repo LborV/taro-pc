@@ -19,6 +19,7 @@ static int biosY = 0;
 static enum { S_BOOT, S_IDLE, S_CARD, S_MAINT } state = S_BOOT;
 static uint32_t lastBlink = 0; static bool blinkOn = false;
 static int shownPct = -1;
+static int spreadPage = -1;   // spread screen page 0..3, -1 = not on the spread
 
 static String ascii(const String& s) {          // the pixel fonts lack a few typographic glyphs
   String o = s; o.replace("—", "-"); o.replace("…", "..."); o.replace("«", "\""); o.replace("»", "\""); o.replace("·", "*");
@@ -138,6 +139,7 @@ static void loadFace() {
   if (SD.exists(p)) face.drawPngFile(SD, p.c_str(), 0, 0);
 }
 void uiPressKey() {
+  spreadPage = -1;
   lcd.fillRect(WX, WY, WW, WH, C_BG);
   window("TAROT.SYS");
   text("ТАРО-ПК", 400, 52, &F_UNI, 2, C_AMBER, top_center);
@@ -165,6 +167,7 @@ static void spinFrame() {
   stage.pushSprite(SX - stage.width() / 2, SY - stage.height() / 2);
 }
 void uiShowSingle(const Draw& d) {
+  spreadPage = -1;
   idleSince = millis();
   const Card& c = deckCard(d.card);
   window("TAROT.SYS - одна карта");
@@ -178,27 +181,52 @@ void uiShowSingle(const Draw& d) {
   state = S_CARD;
 }
 
+// Spread on screen: one big page per period (morning / day / evening), then an overview with the
+// three cards and the day summary. Pages advance on their own (keys are locked while printing anyway).
+static Draw spreadD[3]; static uint32_t pageT0 = 0;
+static const uint32_t PAGE_MS = 16000;
+static void spreadPeriodPage(int i) {
+  const char* lbl[3] = { "УТРО", "ДЕНЬ", "ВЕЧЕР" };
+  const Draw& d = spreadD[i];
+  window(String("TAROT.SYS - расклад на день ") + todayStr() + "  " + (i + 1) + "/4");
+  loadCard(deckCard(d.card).id); cardFrame(); revealCard(CX, CY, d.rev);
+  text(lbl[i], COLX, 46, &F_UNI, 3, C_AMBER);
+  int y = 104;
+  for (auto& l : wrap(drawTitle(d), &F_UNI, 2, TW)) { text(l, COLX, y, &F_UNI, 2, C_AMBER); y += 36; }
+  text(d.rev ? "перевёрнутое положение" : "прямое положение", COLX, y, &F_BODY, 1, C_DIM); y += 34;
+  typeText(periodText(i, d), COLX, y, TW, C_WHITE, 26);
+}
+static void spreadOverview() {
+  window("TAROT.SYS - расклад на день " + todayStr() + "  4/4");
+  const char* lbl[3] = { "УТРО", "ДЕНЬ", "ВЕЧЕР" };
+  const float z = 0.5f; int cw = CW * z, ch = CH * z;        // 120x200
+  for (int i = 0; i < 3; i++) {
+    int colx = WX + 20 + i * 256, x = colx + (236 - cw) / 2, y = 40;
+    loadCard(deckCard(spreadD[i].card).id);
+    lcd.drawRect(x - 2, y - 2, cw + 4, ch + 4, C_DIM);
+    revealCard(x, y, spreadD[i].rev, z, 10);
+    text(lbl[i], colx + 118, y + ch + 6, &F_BODY, 1, C_DIM, top_center);
+    text(deckCard(spreadD[i].card).name, colx + 118, y + ch + 28, &F_BODY, 1, C_AMBER, top_center);
+  }
+  lcd.drawFastHLine(WX + 20, 296, WW - 40, C_DIM);
+  text("ИТОГ ДНЯ", WX + 24, 304, &F_UNI, 1, C_AMBER);
+  typeText(spreadSummary(spreadD), WX + 24, 328, WW - 48, C_WHITE, 24, 3);
+}
 void uiShowSpread(const Draw d[3]) {
   idleSince = millis();
-  window("TAROT.SYS - расклад на день " + todayStr());
-  const char* lbl[3] = { "утро", "день", "вечер" };
-  const float z = 0.6f; int cw = CW * z, ch = CH * z;
-  for (int i = 0; i < 3; i++) {
-    int colx = WX + 20 + i * 256, x = colx + (236 - cw) / 2, y = 44;
-    loadCard(deckCard(d[i].card).id);
-    lcd.drawRect(x - 2, y - 2, cw + 4, ch + 4, C_DIM);
-    revealCard(x, y, d[i].rev, z, 12);
-    int ty = y + ch + 8;
-    text(lbl[i], colx + 118, ty, &F_BODY, 1, C_DIM, top_center); ty += 22;
-    for (auto& l : wrap(deckCard(d[i].card).name, &F_BODY, 1, 230)) { text(l, colx + 118, ty, &F_BODY, 1, C_AMBER, top_center); ty += 22; }
-    text(d[i].rev ? deckCard(d[i].card).keyRev : deckCard(d[i].card).keyUp, colx + 118, ty, &F_BODY, 1, C_WHITE, top_center);
-  }
-  lcd.drawFastHLine(WX + 20, 392, WW - 40, C_DIM);
-  typeText("Совет дня: " + deckCard(d[1].card).advice, WX + 24, 404, WW - 48, C_WHITE, 22, 4);
+  for (int i = 0; i < 3; i++) spreadD[i] = d[i];
+  spreadPage = 0; spreadPeriodPage(0); pageT0 = millis();
   state = S_CARD;
+}
+static void spreadTick() {
+  if (state != S_CARD || spreadPage < 0 || spreadPage >= 3 || millis() - pageT0 < PAGE_MS) return;
+  spreadPage++;
+  if (spreadPage < 3) spreadPeriodPage(spreadPage); else spreadOverview();
+  pageT0 = millis();
 }
 
 void uiShowYesNo(const Draw& d) {
+  spreadPage = -1;
   idleSince = millis();
   const Card& c = deckCard(d.card);
   String a = d.rev ? c.yesRev : c.yesUp;
@@ -227,7 +255,8 @@ void uiMaintenance(const String& addr) {
 void uiLoop() {
   static uint32_t lastFrame = 0;
   if (state == S_IDLE && !ticketBusy() && millis() - lastFrame > 40) { lastFrame = millis(); spinFrame(); }   // no SD/PSRAM-heavy animation while printing
-  if (state == S_CARD && !ticketBusy() && millis() - idleSince > 90000) uiPressKey();   // back to the menu after 1.5 min
+  spreadTick();
   if (ticketBusy()) uiPrintProgress(ticketProgress); else if (shownPct >= 0) uiPrintProgress(-1);
 }
 void uiTouch() { idleSince = millis(); }
+bool uiShowing() { return state == S_CARD; }
