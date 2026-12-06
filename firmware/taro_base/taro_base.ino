@@ -11,11 +11,14 @@
 #include <WebServer.h>
 #include <Update.h>
 #include "ota_key.h"
+#include <Preferences.h>
 #include "display.h"
 #include "splash_text.h"
 
 #define PRINTER_TX 38
-#define PRINTER_BAUD 9600
+#define PRINTER_BAUD_DEFAULT 19200
+uint32_t printerBaud=PRINTER_BAUD_DEFAULT;
+Preferences prefs;
 #ifndef BUILD_ID
 #define BUILD_ID "dev"
 #endif
@@ -77,9 +80,10 @@ void handleUpdateBody(){
 
 void setup(){
   Serial.begin(115200);
-  Serial1.begin(PRINTER_BAUD, SERIAL_8N1, -1, PRINTER_TX);
-  delay(300); Serial1.write('\n');                      // absorb the TX start-up glitch
-  logln("Taro-PC base " FW_VERSION);
+  prefs.begin("taro"); printerBaud=prefs.getUInt("baud",PRINTER_BAUD_DEFAULT);
+  Serial1.begin(printerBaud, SERIAL_8N1, -1, PRINTER_TX);
+  delay(300); Serial1.write(27); Serial1.write('@');      // ESC @ clears junk from the TX start-up glitch (a newline would print it)
+  logln("Taro-PC base " FW_VERSION); logln("printer baud " + String(printerBaud));
   lcd.init(); lcd.setBrightness(200); splash(); status("WiFi...");
 
   WiFi.setHostname("taro-pc");
@@ -109,6 +113,9 @@ void setup(){
       xTaskCreatePinnedToCore(printTask,"print",4096,nullptr,1,nullptr,0);
       http.send(200,"text/plain", String("queued ") + rawLen + " B\n"); },
     rawBody);
+  http.on("/baud", [](){ if(!authed()) return; uint32_t b=http.arg("b").toInt();
+      if(b){ printerBaud=b; prefs.putUInt("baud",b); Serial1.updateBaudRate(b); logln("printer baud -> "+String(b)); }
+      http.send(200,"text/plain", String(printerBaud)+"\n"); });
   http.on("/busy", [](){ http.send(200,"text/plain", printing?"1\n":"0\n"); });
   http.onNotFound([](){ http.send(404,"text/plain","not found\n"); });
   http.on("/print", [](){ if(!authed()) return; String t=http.arg("t"); Serial1.print(t+"\n\n\n"); Serial1.flush(); logln("print: "+t); http.send(200,"text/plain","printed\n"); });
