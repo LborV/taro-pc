@@ -14,7 +14,10 @@
 
 #define PRINTER_TX 38
 #define PRINTER_BAUD 9600
-#define FW_VERSION __DATE__ " " __TIME__
+#ifndef BUILD_ID
+#define BUILD_ID "dev"
+#endif
+#define FW_VERSION BUILD_ID
 
 WebServer http(80);
 String logbuf;
